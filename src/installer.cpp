@@ -9,11 +9,12 @@
 #include <vector>
 #include <cstdlib>
 #include <sddl.h>
+#include <urlmon.h>
 
 namespace fs = std::filesystem;
 
 static const wchar_t* CLASS_NAME = L"GOLDSetupWizard";
-static const int ID_BACK=101, ID_NEXT=102, ID_CANCEL=103, ID_BROWSE=104;
+static const int ID_BACK=101, ID_NEXT=102, ID_CANCEL=103, ID_BROWSE=104, ID_UPDATE=105, ID_UNINSTALL=106;
 static const int ID_PATH=201, ID_ASSOC_G=202, ID_ASSOC_TEST=203, ID_SCOPE_USER=204, ID_SCOPE_ALL=205, ID_SCOPE_CUSTOM=206;
 static HWND g_window=nullptr, g_path=nullptr, g_status=nullptr;
 static HFONT g_font=nullptr, g_titleFont=nullptr;
@@ -21,10 +22,57 @@ static int g_page=0;
 static bool g_assocG=true, g_assocTest=true, g_allUsers=false, g_customLocation=false;
 static std::wstring g_installDir;
 static std::wstring g_error;
+static bool g_existing=false;
+static bool g_existingAllUsers=false;
 
 static std::wstring ExeDir() {
     wchar_t b[32768]; DWORD n=GetModuleFileNameW(nullptr,b,32768);
     return n ? fs::path(std::wstring(b,n)).parent_path().wstring() : L".";
+}
+static bool ReadRegString(HKEY root,const std::wstring& key,const wchar_t* name,std::wstring& value) {
+    HKEY h; if(RegOpenKeyExW(root,key.c_str(),0,KEY_QUERY_VALUE,&h)!=ERROR_SUCCESS)return false;
+    DWORD type=0,bytes=0; LONG q=RegQueryValueExW(h,name,nullptr,&type,nullptr,&bytes);
+    if(q!=ERROR_SUCCESS || (type!=REG_SZ && type!=REG_EXPAND_SZ) || bytes<sizeof(wchar_t)){RegCloseKey(h);return false;}
+    std::vector<wchar_t> b(bytes/sizeof(wchar_t)+1);
+    q=RegQueryValueExW(h,name,nullptr,&type,(BYTE*)b.data(),&bytes);RegCloseKey(h);
+    if(q!=ERROR_SUCCESS)return false; value=b.data(); return !value.empty();
+}
+static bool DetectOne(HKEY hive,bool allUsers,std::wstring& folder) {
+    std::wstring command;
+    if(!ReadRegString(hive,L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GOLD",L"UninstallString",command))return false;
+    size_t first=command.find(L'"'), last=command.find(L'"',first==std::wstring::npos?0:first+1);
+    std::wstring exe;
+    if(first!=std::wstring::npos && last!=std::wstring::npos && last>first) exe=command.substr(first+1,last-first-1);
+    else exe=command;
+    if(exe.empty())return false;
+    folder=fs::path(exe).parent_path().wstring();
+    if(folder.empty() || !fs::exists(fs::path(folder)/L"uninstall.exe"))return false;
+    g_existingAllUsers=allUsers;g_allUsers=allUsers;g_installDir=folder;g_existing=true;return true;
+}
+static void DetectInstalled() {
+    g_existing=false;g_existingAllUsers=false;
+    std::wstring folder;
+    if(DetectOne(HKEY_LOCAL_MACHINE,true,folder))return;
+    DetectOne(HKEY_CURRENT_USER,false,folder);
+}
+static bool DownloadFile(const std::wstring& name,const fs::path& destination) {
+    const std::wstring url=L"https://raw.githubusercontent.com/Halman991/GOLD/main/bin/"+name;
+    HRESULT hr=URLDownloadToFileW(nullptr,url.c_str(),destination.c_str(),0,nullptr);
+    return SUCCEEDED(hr) && fs::exists(destination) && fs::file_size(destination)>0;
+}
+static bool DownloadPayload(const fs::path& directory) {
+    std::error_code ec;fs::create_directories(directory,ec);if(ec)return false;
+    const wchar_t* files[]={L"gold.exe",L"uninstall.exe",L"gold.ico",L"goldtest.ico"};
+    for(const wchar_t* file:files) {
+        if(!DownloadFile(file,directory/file)){g_error=L"Could not download "+std::wstring(file)+L" from the GOLD GitHub repository. Check your internet connection and try again.";return false;}
+    }
+    return true;
+}
+static bool WriteTextFile(const fs::path& path,const wchar_t* content) {
+    HANDLE h=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE)return false;
+    DWORD bytes=0;BOOL ok=WriteFile(h,content,(DWORD)(wcslen(content)*sizeof(wchar_t)),&bytes,nullptr);CloseHandle(h);
+    return ok!=FALSE;
 }
 static std::wstring DefaultInstallDir() {
     if(g_allUsers) {
@@ -51,6 +99,12 @@ static void ClearPage() {
     g_path=nullptr;g_status=nullptr;
 }
 static void SetButtons() {
+    if(g_page==5) {
+        AddControl(0,L"BUTTON",L"Update",BS_DEFPUSHBUTTON,390,390,110,32,ID_UPDATE);
+        AddControl(0,L"BUTTON",L"Uninstall",BS_PUSHBUTTON,510,390,110,32,ID_UNINSTALL);
+        AddControl(0,L"BUTTON",L"Cancel",BS_PUSHBUTTON,270,390,105,32,ID_CANCEL);
+        return;
+    }
     AddControl(0,L"BUTTON",L"< Back",BS_PUSHBUTTON,340,390,90,32,ID_BACK);
     AddControl(0,L"BUTTON",g_page==3?L"Install":(g_page>=4?L"Finish":L"Next >"),BS_DEFPUSHBUTTON,440,390,110,32,ID_NEXT);
     if(g_page<4) AddControl(0,L"BUTTON",L"Cancel",BS_PUSHBUTTON,560,390,90,32,ID_CANCEL);
@@ -95,6 +149,13 @@ static void RenderPage() {
         AddLabel(g_installDir.c_str(),48,198,590,25);
         AddLabel(g_allUsers?L"File associations and PATH will be registered for all users.":L"File associations and PATH will be registered for your Windows user.",30,245,600,22);
         AddLabel(L"Click Install to copy the runtime, icons, and register GOLD.",30,280,600,22);
+    } else if(g_page==5) {
+        AddLabel(L"GOLD is already installed",30,120,600,32);
+        AddLabel(g_existingAllUsers?L"Detected installation: On every user":L"Detected installation: On this user only",30,170,600,24);
+        AddLabel(L"Installation folder:",30,210,600,22);
+        AddLabel(g_installDir.c_str(),48,238,590,25);
+        AddLabel(L"Choose Update to download the latest runtime and icons from GitHub.",30,290,620,24);
+        AddLabel(L"Choose Uninstall to remove this GOLD installation.",30,320,620,24);
     } else {
         AddLabel(L"GOLD was installed successfully!",30,125,600,32);
         AddLabel(L"The GOLD runtime and icons are now installed.",30,180,600,24);
@@ -102,6 +163,7 @@ static void RenderPage() {
         AddLabel(L"gold version",50,260,300,26);
         AddLabel(L"gold Test",50,290,300,26);
         AddLabel(L"You can now close this wizard.",30,335,600,22);
+        AddLabel(L"Windows may require selecting GOLD in Default Apps for .g and .test.",30,358,620,22);
     }
     SetButtons();
     if(g_page==0) EnableWindow(GetDlgItem(g_window,ID_BACK),FALSE);
@@ -115,10 +177,27 @@ static bool SetRegString(HKEY root,const std::wstring& key,const wchar_t* name,c
 static bool RegisterProg(HKEY root,const std::wstring& ext,const std::wstring& prog,const std::wstring& description,const std::wstring& icon,const std::wstring& command) {
     std::wstring base=L"Software\\Classes\\";
     if(!SetRegString(root,base+ext,nullptr,prog))return false;
+    if(!SetRegString(root,base+ext+L"\\DefaultIcon",nullptr,icon+L",0"))return false;
     if(!SetRegString(root,base+ext+L"\\OpenWithProgids",prog.c_str(),L""))return false;
     if(!SetRegString(root,base+prog,nullptr,description))return false;
     if(!SetRegString(root,base+prog+L"\\DefaultIcon",nullptr,icon+L",0"))return false;
     if(!SetRegString(root,base+prog+L"\\shell\\open\\command",nullptr,command))return false;
+    return true;
+}
+static bool RegisterCapabilities(HKEY root,const std::wstring& bin) {
+    const std::wstring base=L"Software\\GOLD\\Capabilities";
+    if(!SetRegString(root,base,L"ApplicationName",L"GOLD Programming Language"))return false;
+    if(!SetRegString(root,base,L"ApplicationDescription",L"GOLD source and test files"))return false;
+    if(!SetRegString(root,base+L"\\FileAssociations",L".g",L"GOLD.Source"))return false;
+    if(!SetRegString(root,base+L"\\FileAssociations",L".test",L"GOLD.TestFile"))return false;
+    if(!SetRegString(root,L"Software\\RegisteredApplications",L"GOLD",base))return false;
+    // Register the executable as an Open With candidate as well.
+    std::wstring app=L"Software\\Classes\\Applications\\gold.exe";
+    if(!SetRegString(root,app+L"\\DefaultIcon",nullptr,(bin+L"\\gold.ico")+L",0"))return false;
+    if(!SetRegString(root,app+L"\\SupportedTypes",L".g",L""))return false;
+    if(!SetRegString(root,app+L"\\SupportedTypes",L".test",L""))return false;
+    std::wstring openCommand=L"\"" + bin + L"\\gold.exe\" run \"%1\"";
+    if(!SetRegString(root,app+L"\\shell\\open\\command",nullptr,openCommand))return false;
     return true;
 }
 static bool AddToPath(bool machine,const std::wstring& dir) {
@@ -145,17 +224,32 @@ static bool IsElevated() {
     BOOL ok=GetTokenInformation(token,TokenElevation,&info,sizeof(info),&size);
     CloseHandle(token);return ok&&info.TokenIsElevated;
 }
-static bool RelaunchElevated() {
+static bool RelaunchElevated(const wchar_t* parameters=L"--all-users") {
     std::wstring exe=ExeDir()+L"\\goldsetup.exe";
     SHELLEXECUTEINFOW sei{};sei.cbSize=sizeof(sei);sei.fMask=SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb=L"runas";sei.lpFile=exe.c_str();sei.lpParameters=L"--all-users";
+    sei.lpVerb=L"runas";sei.lpFile=exe.c_str();sei.lpParameters=parameters;
     sei.nShow=SW_SHOWNORMAL;
     if(!ShellExecuteExW(&sei))return false;
     if(sei.hProcess)CloseHandle(sei.hProcess);
     return true;
 }
+static bool UpdateExisting() {
+    fs::path temp=fs::temp_directory_path()/L"GOLD-update-payload";
+    if(!DownloadPayload(temp))return false;
+    fs::path bin=fs::path(g_installDir)/L"bin";
+    std::error_code ec;fs::create_directories(bin,ec);if(ec){g_error=L"Could not access the GOLD installation folder.";return false;}
+    const wchar_t* files[]={L"gold.exe",L"gold.ico",L"goldtest.ico"};
+    for(const wchar_t* file:files) {
+        if(!CopyFileW((temp/file).c_str(),(bin/file).c_str(),FALSE)){g_error=L"Could not update "+std::wstring(file)+L". Close programs using GOLD and try again.";return false;}
+    }
+    if(!CopyFileW((temp/L"uninstall.exe").c_str(),(fs::path(g_installDir)/L"uninstall.exe").c_str(),FALSE)){g_error=L"Could not update uninstall.exe.";return false;}
+    SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
+    return true;
+}
 static bool Install() {
-    std::wstring src=ExeDir();
+    fs::path payload=fs::temp_directory_path()/L"GOLD-install-payload";
+    if(!DownloadPayload(payload))return false;
+    std::wstring src=payload.wstring();
     fs::path root(g_installDir), bin=root/L"bin";
     std::error_code ec;fs::create_directories(bin,ec);if(ec){g_error=L"Could not create the installation folder.";return false;}
     auto copy=[&](const fs::path& a,const fs::path& b)->bool{
@@ -167,8 +261,8 @@ static bool Install() {
     if(!copy(fs::path(src)/L"gold.ico",bin/L"gold.ico"))return false;
     if(!copy(fs::path(src)/L"goldtest.ico",bin/L"goldtest.ico"))return false;
     if(!copy(fs::path(src)/L"uninstall.exe",root/L"uninstall.exe"))return false;
-    if(!copy(fs::path(src).parent_path()/L"gold.bat",root/L"gold.cmd"))return false;
-    if(!copy(fs::path(src).parent_path()/L"gpkg.bat",root/L"gpkg.cmd"))return false;
+    if(!WriteTextFile(root/L"gold.cmd",L"@echo off\r\n\"%~dp0bin\\gold.exe\" %*\r\n")){g_error=L"Could not create gold.cmd.";return false;}
+    if(!WriteTextFile(root/L"gpkg.cmd",L"@echo off\r\n\"%~dp0bin\\gold.exe\" gpkg %*\r\n")){g_error=L"Could not create gpkg.cmd.";return false;}
 
     // The command wrappers are installed at the root, so PATH must contain that folder.
     if(!AddToPath(g_allUsers,root.wstring())) {
@@ -184,6 +278,7 @@ static bool Install() {
     if(g_assocTest && !RegisterProg(assocRoot,L".test",L"GOLD.TestFile",L"GOLD Test File",(bin/L"goldtest.ico").wstring(),L"\""+exe+L"\" Test \"%1\"")) {
         g_error=L"Could not register the .test file association.";return false;
     }
+    if(!RegisterCapabilities(assocRoot,bin.wstring())) { g_error=L"Could not register GOLD in Windows Default Apps."; return false; }
     HKEY uninstallKey; HKEY uninstallHive=g_allUsers?HKEY_LOCAL_MACHINE:HKEY_CURRENT_USER;
     if(RegCreateKeyExW(uninstallHive,L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GOLD",0,nullptr,0,KEY_SET_VALUE,nullptr,&uninstallKey,nullptr)==ERROR_SUCCESS) {
         std::wstring uninstallCommand=std::wstring(1,L'\"')+(root/L"uninstall.exe").wstring()+std::wstring(1,L'\"');
@@ -206,7 +301,7 @@ static void Browse() {
 static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l) {
     switch(m) {
     case WM_CREATE: {
-        g_window=h;g_font=CreateFontW(18,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        g_window=h;DetectInstalled();if(g_existing)g_page=5;g_font=CreateFontW(18,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         g_titleFont=CreateFontW(25,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
         std::wstring icon=ExeDir()+L"\\gold.ico";HICON hi=(HICON)LoadImageW(nullptr,icon.c_str(),IMAGE_ICON,32,32,LR_LOADFROMFILE);
         if(hi){SendMessageW(h,WM_SETICON,ICON_BIG,(LPARAM)hi);SendMessageW(h,WM_SETICON,ICON_SMALL,(LPARAM)hi);}
@@ -215,6 +310,19 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l) {
     case WM_COMMAND:
         switch(LOWORD(w)) {
         case ID_CANCEL: DestroyWindow(h);return 0;
+        case ID_UPDATE:
+            if(g_existingAllUsers&&!IsElevated()) {
+                if(!RelaunchElevated(L"--update-all-users")){MessageBoxW(h,L"Administrator approval was cancelled. GOLD was not updated.",L"GOLD Setup",MB_ICONWARNING);return 0;}
+                DestroyWindow(h);return 0;
+            }
+            if(!UpdateExisting()){MessageBoxW(h,g_error.c_str(),L"GOLD Update Error",MB_ICONERROR);return 0;}
+            MessageBoxW(h,L"GOLD has been updated successfully.",L"GOLD Setup",MB_OK|MB_ICONINFORMATION);DestroyWindow(h);return 0;
+        case ID_UNINSTALL: {
+            fs::path uninstaller=fs::path(g_installDir)/L"uninstall.exe";
+            if(!fs::exists(uninstaller)){MessageBoxW(h,L"The GOLD uninstaller was not found.",L"GOLD Setup",MB_ICONERROR);return 0;}
+            ShellExecuteW(h,L"open",uninstaller.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            DestroyWindow(h);return 0;
+        }
         case ID_BROWSE: Browse();return 0;
         case ID_SCOPE_USER:
             if(HIWORD(w)==BN_CLICKED){g_allUsers=false;g_customLocation=false;g_installDir=DefaultInstallDir();if(g_path)SetWindowTextW(g_path,g_installDir.c_str());}return 0;
@@ -228,7 +336,7 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l) {
             if(g_page==0){g_page=1;RenderPage();return 0;}
             if(g_page==1){wchar_t b[32768];GetWindowTextW(g_path,b,32768);g_installDir=b;g_allUsers=SendMessageW(GetDlgItem(h,ID_SCOPE_ALL),BM_GETCHECK,0,0)==BST_CHECKED;g_customLocation=SendMessageW(GetDlgItem(h,ID_SCOPE_CUSTOM),BM_GETCHECK,0,0)==BST_CHECKED;if(g_installDir.empty()){MessageBoxW(h,L"Choose an installation folder first.",L"GOLD Setup",MB_ICONWARNING);return 0;}if(g_allUsers&&!IsElevated()){if(!RelaunchElevated()){MessageBoxW(h,L"Administrator approval was cancelled or could not be requested.",L"GOLD Setup",MB_ICONWARNING);return 0;}DestroyWindow(h);return 0;}g_page=2;RenderPage();return 0;}
             if(g_page==2){g_assocG=SendMessageW(GetDlgItem(h,ID_ASSOC_G),BM_GETCHECK,0,0)==BST_CHECKED;g_assocTest=SendMessageW(GetDlgItem(h,ID_ASSOC_TEST),BM_GETCHECK,0,0)==BST_CHECKED;g_page=3;RenderPage();return 0;}
-            if(g_page==3){if(!Install()){MessageBoxW(h,g_error.c_str(),L"GOLD Setup Error",MB_ICONERROR);return 0;}g_page=4;RenderPage();return 0;}
+            if(g_page==3){if(!Install()){MessageBoxW(h,g_error.c_str(),L"GOLD Setup Error",MB_ICONERROR);return 0;}g_page=4;RenderPage();ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps",nullptr,nullptr,SW_SHOWNORMAL);return 0;}
             DestroyWindow(h);return 0;
         }
         break;
@@ -243,6 +351,7 @@ static LRESULT CALLBACK WndProc(HWND h,UINT m,WPARAM w,LPARAM l) {
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR commandLine,int show) {
     // The elevated relaunch must retain the selected all-users scope.
     if(commandLine && wcsstr(commandLine,L"--all-users")) g_allUsers=true;
+    if(commandLine && wcsstr(commandLine,L"--update-all-users")) g_allUsers=true;
     g_installDir=DefaultInstallDir();
     WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=WndProc;wc.hInstance=inst;wc.lpszClassName=CLASS_NAME;
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);wc.style=CS_HREDRAW|CS_VREDRAW;

@@ -8,13 +8,15 @@ GOLD is an experimental programming language and native Windows toolchain. This 
 
 ## Quick start
 
-1. Keep `goldsetup.exe`, `gold.ico`, and `goldtest.ico` together in the same folder.
-2. Run `goldsetup.exe`.
+1. Download and run **only `goldsetup.exe`** from the GOLD repository.
+2. On a clean system, the installer downloads `gold.exe`, `uninstall.exe`, `gold.ico`, and `goldtest.ico` directly from the public GitHub repository.
 3. Choose **On this user only**, **On every user**, or **Custom location**.
 4. Choose the file associations and finish the wizard.
 5. Open a new Command Prompt and run `gold version`.
 
-The installer places `gold.exe` and both icons in the installation's `bin` folder, installs `gold`, `gpkg`, and `uninstall.exe`, registers the selected file associations, and adds the command-wrapper directory to PATH. GOLD appears in Windows' installed-applications list.
+The installer is self-contained and does not require the other files to sit beside it. It downloads the runtime, uninstaller, and icons into a temporary folder, then installs them. It creates the `gold.cmd` and `gpkg.cmd` command wrappers itself, registers the selected file associations, and adds the command-wrapper directory to PATH.
+
+If GOLD is already installed, the installer detects whether it is installed for the current user or all users and presents **Update** and **Uninstall**. Update downloads the latest runtime, uninstaller, and icons from GitHub while keeping the existing installation folder and scope. Uninstall launches GOLD's registered uninstaller.
 
 ## Project generation with .meta
 

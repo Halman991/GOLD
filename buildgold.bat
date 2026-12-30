@@ -39,7 +39,7 @@ if errorlevel 1 goto failed
 if exist bin\\uninstaller.obj del /q bin\\uninstaller.obj
 
 echo [4/5] Compiling the native Windows setup wizard...
-cl /nologo /std:c++17 /O2 /MT /EHsc /Fo:bin\ src\installer.cpp /Fe:bin\goldsetup.exe /link /SUBSYSTEM:WINDOWS shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib
+cl /nologo /std:c++17 /O2 /MT /EHsc /Fo:bin\ src\installer.cpp /Fe:bin\goldsetup.exe /link /SUBSYSTEM:WINDOWS shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib urlmon.lib
 if errorlevel 1 goto failed
 if exist bin\installer.obj del /q bin\installer.obj
 
