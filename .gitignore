@@ -1,0 +1,17 @@
+# Visual Studio / MSVC
+.vs/
+*.obj
+*.pdb
+*.ilk
+*.pch
+*.idb
+*.ipch
+
+# Generated example executables
+examples/*.exe
+
+# Temporary and editor files
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

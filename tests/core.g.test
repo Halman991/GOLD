@@ -1,0 +1,5 @@
+fun main() {
+    assert 1 + 1 == 2
+    assert "GOLD" == "GOLD"
+    assert true
+}
