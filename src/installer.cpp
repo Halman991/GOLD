@@ -166,6 +166,7 @@ static bool Install() {
     if(!copy(fs::path(src)/L"gold.exe",bin/L"gold.exe"))return false;
     if(!copy(fs::path(src)/L"gold.ico",bin/L"gold.ico"))return false;
     if(!copy(fs::path(src)/L"goldtest.ico",bin/L"goldtest.ico"))return false;
+    if(!copy(fs::path(src)/L"uninstall.exe",root/L"uninstall.exe"))return false;
     if(!copy(fs::path(src).parent_path()/L"gold.bat",root/L"gold.cmd"))return false;
     if(!copy(fs::path(src).parent_path()/L"gpkg.bat",root/L"gpkg.cmd"))return false;
 
@@ -182,6 +183,15 @@ static bool Install() {
     }
     if(g_assocTest && !RegisterProg(assocRoot,L".test",L"GOLD.TestFile",L"GOLD Test File",(bin/L"goldtest.ico").wstring(),L"\""+exe+L"\" Test \"%1\"")) {
         g_error=L"Could not register the .test file association.";return false;
+    }
+    HKEY uninstallKey; HKEY uninstallHive=g_allUsers?HKEY_LOCAL_MACHINE:HKEY_CURRENT_USER;
+    if(RegCreateKeyExW(uninstallHive,L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GOLD",0,nullptr,0,KEY_SET_VALUE,nullptr,&uninstallKey,nullptr)==ERROR_SUCCESS) {
+        std::wstring uninstallCommand=std::wstring(1,L'\"')+(root/L"uninstall.exe").wstring()+std::wstring(1,L'\"');
+        RegSetValueExW(uninstallKey,L"DisplayName",0,REG_SZ,(const BYTE*)L"GOLD Programming Language",(DWORD)(sizeof(L"GOLD Programming Language")));
+        RegSetValueExW(uninstallKey,L"DisplayVersion",0,REG_SZ,(const BYTE*)L"0.2.0-dev",(DWORD)(sizeof(L"0.2.0-dev")));
+        RegSetValueExW(uninstallKey,L"UninstallString",0,REG_SZ,(const BYTE*)uninstallCommand.c_str(),(DWORD)((uninstallCommand.size()+1)*sizeof(wchar_t)));
+        DWORD scope=g_allUsers?1:0;RegSetValueExW(uninstallKey,L"AllUsers",0,REG_DWORD,(const BYTE*)&scope,sizeof(scope));
+        RegCloseKey(uninstallKey);
     }
     SendMessageTimeoutW(HWND_BROADCAST,WM_SETTINGCHANGE,0,(LPARAM)L"Environment",SMTO_ABORTIFHUNG,3000,nullptr);
     SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);

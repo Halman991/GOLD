@@ -24,21 +24,26 @@ call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64
 if errorlevel 1 exit /b 1
 if not exist bin mkdir bin
 
-echo [1/4] Creating GOLD file icons...
+echo [1/5] Creating GOLD file icons...
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\make-icons.ps1
 if errorlevel 1 goto failed
 
-echo [2/4] Compiling GOLD bootstrap...
+echo [2/5] Compiling GOLD bootstrap...
 cl /nologo /std:c++17 /O2 /MT /EHsc /Fo:bin\ src\gold.cpp /Fe:bin\gold.exe
 if errorlevel 1 goto failed
 if exist bin\gold.obj del /q bin\gold.obj
 
-echo [3/4] Compiling the native Windows setup wizard...
+echo [3/5] Compiling the native Windows uninstaller...
+cl /nologo /std:c++17 /O2 /MT /EHsc /Fo:bin\\ src\\uninstaller.cpp /Fe:bin\\uninstall.exe /link /SUBSYSTEM:WINDOWS shell32.lib advapi32.lib user32.lib
+if errorlevel 1 goto failed
+if exist bin\\uninstaller.obj del /q bin\\uninstaller.obj
+
+echo [4/5] Compiling the native Windows setup wizard...
 cl /nologo /std:c++17 /O2 /MT /EHsc /Fo:bin\ src\installer.cpp /Fe:bin\goldsetup.exe /link /SUBSYSTEM:WINDOWS shell32.lib ole32.lib advapi32.lib user32.lib gdi32.lib
 if errorlevel 1 goto failed
 if exist bin\installer.obj del /q bin\installer.obj
 
-echo [4/4] Running GOLD tests...
+echo [5/5] Running GOLD tests...
 bin\gold.exe Test
 if errorlevel 1 goto failed
 

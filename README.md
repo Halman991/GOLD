@@ -2,39 +2,61 @@
 
 **Rust may be tough. But GOLD doesn't rust.**
 
-GOLD is an experimental programming language and native Windows toolchain. This repository contains its C++17 bootstrap runtime, graphical installer, command wrappers, examples, and tests.
+GOLD is an experimental programming language and native Windows toolchain. This repository contains its C++17 bootstrap runtime, graphical installer, uninstaller, project generator, command wrappers, examples, and tests.
 
 > **Current status:** early development prototype, version `0.2.0-dev`. GOLD is not yet a self-hosting compiler and does not compile source directly into machine instructions.
 
 ## Quick start
 
-1. Download the repository's `bin/goldsetup.exe` and the two icon files in the same folder.
+1. Keep `goldsetup.exe`, `gold.ico`, and `goldtest.ico` together in the same folder.
 2. Run `goldsetup.exe`.
-3. Choose an installation scope:
-   - **On this user only** installs under your Windows user profile.
-   - **On every user** installs under Program Files and requests administrator approval.
-   - **Custom location** lets you choose a folder for a per-user installation.
+3. Choose **On this user only**, **On every user**, or **Custom location**.
 4. Choose the file associations and finish the wizard.
-5. Open a new Command Prompt.
+5. Open a new Command Prompt and run `gold version`.
 
-Try:
+The installer places `gold.exe` and both icons in the installation's `bin` folder, installs `gold`, `gpkg`, and `uninstall.exe`, registers the selected file associations, and adds the command-wrapper directory to PATH. GOLD appears in Windows' installed-applications list.
 
-```cmd
-gold version
-gold run path\to\main.g
-gold build path\to\main.g
-gold Test
-gpkg add mylibrary.g
+## Project generation with .meta
+
+A `.meta` file is a JSON project blueprint. It can define the project identity, kind, entry point, descriptive metadata, extra folders, and package dependencies.
+
+Example:
+
+```json
+{
+  "name": "MyGame",
+  "version": "1.0.0",
+  "type": "application",
+  "description": "A sample GOLD game.",
+  "author": "Your Name",
+  "license": "MIT",
+  "entry": "src/main.g",
+  "directories": ["assets", "assets/textures", "tests", "docs"],
+  "dependencies": ["threez.g", "threez.dll"]
+}
 ```
 
-The installer places `gold.exe`, `gold.ico`, and `goldtest.ico` together in its `bin` folder, installs the `gold` and `gpkg` command wrappers, and adds the wrapper directory to PATH.
+Generate a project:
 
-### File icons
+```cmd
+gold new project.meta
+```
 
-- `.g` source files use `gold.ico`.
-- GOLD test files use `goldtest.ico`.
+Preview the planned project without writing files:
 
-Windows associates files by their final extension. Therefore, `.g.test` files are handled through the `.test` association. This is a Windows limitation: the current installer cannot give only `.g.test` files a separate icon without affecting other `.test` files.
+```cmd
+gold new project.meta --dry-run
+```
+
+Delete the metadata file only after successful generation:
+
+```cmd
+gold new project.meta --del
+```
+
+The generator validates the project name and relative paths, refuses to overwrite an existing project, creates the entry point, folders, `README.md`, `.gitignore`, `gold.project`, and a copy of `project.meta`. Dependencies are written to `packages/dependencies.txt` as a manifest for future package resolution. The current generator records dependencies; it does not download them yet.
+
+See `project.meta.example` for a complete example.
 
 ## Commands
 
@@ -44,21 +66,22 @@ Windows associates files by their final extension. Therefore, `.g.test` files ar
 | `gold build FILE.g` | Create a standalone Windows executable |
 | `gold Test` | Discover and run `.g.test` files recursively |
 | `gold Test FILE.g.test` | Run one test file |
-| `gold new FILE.meta` | Create a project from a metadata file |
-| `gold new FILE.meta --del` | Create the project, then delete the metadata file |
+| `gold new FILE.meta` | Generate a project |
+| `gold new FILE.meta --dry-run` | Preview project generation |
+| `gold new FILE.meta --del` | Generate, then delete the metadata file |
 | `gold version` | Print the runtime version |
 | `gold help` | Show command help |
 | `gpkg add LIBRARY` | Add a local `.g` or `.dll` library |
 | `gpkg remove LIBRARY` | Remove a local package |
 | `gpkg update LIBRARY` | Reserved for future registry support |
 
+## Uninstalling
+
+Use **GOLD Uninstaller** in Windows' installed-applications list, or run `uninstall.exe` from the GOLD installation folder. It removes GOLD's PATH entry, its own file associations and uninstall registration, and the GOLD installation folder. Close and reopen Command Prompt afterward.
+
 ## Build from source
 
-Requirements:
-
-- Windows x64
-- Visual Studio with the **Desktop development with C++** workload (MSVC and Windows SDK)
-- PowerShell for generating the icon files
+Requirements: Windows x64, Visual Studio with the **Desktop development with C++** workload (MSVC and Windows SDK), and PowerShell for icon generation.
 
 Run:
 
@@ -66,23 +89,11 @@ Run:
 buildgold.bat
 ```
 
-The script locates Visual Studio using `vswhere`, builds the bootstrap runtime and graphical setup wizard with the static MSVC runtime, then runs the GOLD tests.
-
-End users do **not** need Visual Studio, Python, Java, or Node.js. The prebuilt Windows executables are included in `bin/`.
+End users do **not** need Visual Studio, Python, Java, or Node.js. Prebuilt executables are included in `bin/`.
 
 ## Language prototype
 
-The current parser supports a deliberately small subset:
-
-- `let` and `var` declarations
-- strings, numbers, booleans, and basic arithmetic
-- comparisons
-- `print` and `println`
-- `assert`
-- `if` / `else`
-- `fun main()`
-
-Example:
+The current parser supports `let` and `var`, strings, numbers, booleans, arithmetic, comparisons, `print`, `println`, `assert`, `if/else`, and `fun main()`.
 
 ```gold
 fun main() {
@@ -94,14 +105,14 @@ fun main() {
 ## Current limitations
 
 - The bootstrap implementation is written in C++ and is not self-hosted.
-- `gold build` copies the GOLD runtime and embeds validated source in a Windows PE executable. It is standalone, but it is **not** a direct machine-code compiler yet.
-- `gc.collect()` is currently a placeholder. A real controlled garbage collector is not implemented.
-- `gpkg` currently supports local package copying only. There is no remote registry, dependency resolver, or remote update service.
+- `gold build` packages the interpreter runtime and source together. It produces a standalone native Windows PE executable, but is not yet a direct machine-code compiler.
+- `gc.collect()` is a placeholder. A real controlled garbage collector is not implemented.
+- `gpkg` supports local package copying only. There is no remote registry, dependency resolver, or remote update service.
 - DLL loading/linking and a stable native ABI are not implemented.
 - Windows x64 only. Cross-platform support is not implemented.
 - The grammar and standard library are incomplete and may change.
 
-See [docs/STATUS.md](docs/STATUS.md) for the implementation status.
+See [docs/STATUS.md](docs/STATUS.md) for implementation status.
 
 ## License
 
