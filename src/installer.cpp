@@ -68,10 +68,10 @@ static bool DownloadPayload(const fs::path& directory) {
     }
     return true;
 }
-static bool WriteTextFile(const fs::path& path,const wchar_t* content) {
+static bool WriteTextFile(const fs::path& path,const char* content) {
     HANDLE h=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(h==INVALID_HANDLE_VALUE)return false;
-    DWORD bytes=0;BOOL ok=WriteFile(h,content,(DWORD)(wcslen(content)*sizeof(wchar_t)),&bytes,nullptr);CloseHandle(h);
+    DWORD bytes=0;BOOL ok=WriteFile(h,content,(DWORD)strlen(content),&bytes,nullptr);CloseHandle(h);
     return ok!=FALSE;
 }
 static std::wstring DefaultInstallDir() {
@@ -261,8 +261,8 @@ static bool Install() {
     if(!copy(fs::path(src)/L"gold.ico",bin/L"gold.ico"))return false;
     if(!copy(fs::path(src)/L"goldtest.ico",bin/L"goldtest.ico"))return false;
     if(!copy(fs::path(src)/L"uninstall.exe",root/L"uninstall.exe"))return false;
-    if(!WriteTextFile(root/L"gold.cmd",L"@echo off\r\n\"%~dp0bin\\gold.exe\" %*\r\n")){g_error=L"Could not create gold.cmd.";return false;}
-    if(!WriteTextFile(root/L"gpkg.cmd",L"@echo off\r\n\"%~dp0bin\\gold.exe\" gpkg %*\r\n")){g_error=L"Could not create gpkg.cmd.";return false;}
+    if(!WriteTextFile(root/L"gold.cmd","@echo off\r\n\"%~dp0bin\\gold.exe\" %*\r\n")){g_error=L"Could not create gold.cmd.";return false;}
+    if(!WriteTextFile(root/L"gpkg.cmd","@echo off\r\n\"%~dp0bin\\gold.exe\" gpkg %*\r\n")){g_error=L"Could not create gpkg.cmd.";return false;}
 
     // The command wrappers are installed at the root, so PATH must contain that folder.
     if(!AddToPath(g_allUsers,root.wstring())) {
